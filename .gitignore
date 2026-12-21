@@ -1,0 +1,5 @@
+.venv
+.agents
+.codegraph
+*.pyc
+output
