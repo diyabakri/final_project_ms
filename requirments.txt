@@ -1,0 +1,9 @@
+numpy
+ovito
+PyQt6
+PyQt6-Qt6
+PyQt6_sip
+PySide6_Essentials
+scipy
+shiboken6
+traits
