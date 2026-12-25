@@ -29,6 +29,7 @@ class PolycrystalJob:
     nbase: int = 2
     mode_per_clr: int = 2
     seed: int = 12345
+    max_grains: int | None = None
     output_dir: Path = Path("output/polycrystal")
 
 
@@ -79,6 +80,8 @@ def build_polycrystal_config(job: PolycrystalJob) -> PolycrystalConfig:
         raise ValidationError("Seed strategy must be 1 (Random), 2 (FCC+noise), or 3 (BCC+noise).")
     if job.nbase not in (1, 2, 4):
         raise ValidationError("Crystal structure must be 1 (SC), 2 (BCC), or 4 (FCC).")
+    if job.max_grains is not None and job.max_grains < 1:
+        raise ValidationError("Max grains must be at least 1.")
 
     return PolycrystalConfig(
         a0=job.a0,
@@ -91,6 +94,7 @@ def build_polycrystal_config(job: PolycrystalJob) -> PolycrystalConfig:
         mode_per_clr=job.mode_per_clr,
         nbase=job.nbase,
         seed=job.seed,
+        max_grains=job.max_grains,
         output_dir=Path(job.output_dir),
     )
 

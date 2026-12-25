@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThreadPool, QTimer, pyqtSignal
@@ -11,6 +12,7 @@ from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -42,10 +44,12 @@ from gui.cluster.models import (
     save_cluster_profile,
     validate_connection_config,
 )
+from gui.cluster.sftp_service import SftpService
 from gui.cluster.slurm_service import SlurmService
 from gui.cluster.ssh_client import ParamikoSSHClient
 from gui.cluster.workers import ClusterWorker
 from gui.models import ValidationError
+from gui.ui.sftp_browser import RemotePathDialog, SftpBrowserWidget
 from gui.ui.stage_views import _PathRow, _make_card, _make_label, _wrap_scroll
 
 _STATE_COLORS: dict[str, str] = {
@@ -74,6 +78,7 @@ class ClusterView(QWidget):
     ) -> None:
         super().__init__()
         self._service = service or SlurmService(ParamikoSSHClient())
+        self._sftp = SftpService(self._service.ssh)
         self._profile_path = profile_path
         self._pool = QThreadPool.globalInstance()
         self._in_flight: set[str] = set()
@@ -115,6 +120,14 @@ class ClusterView(QWidget):
         self.subtabs.addTab(self._build_connection_tab(), "Connection")
         self.subtabs.addTab(self._build_sbatch_tab(), "Submit Job")
         self.subtabs.addTab(self._build_monitor_tab(), "Jobs & Outputs")
+        self.sftp_browser = SftpBrowserWidget(
+            self._sftp,
+            default_local_dir_fn=lambda: Path(self.local_out_dir.text() or "output/cluster"),
+        )
+        self.sftp_browser.status_message.connect(self.status_message.emit)
+        self.sftp_browser.log_message.connect(self.log_message.emit)
+        self.sftp_browser.remote_dir_chosen.connect(self.remote_out_edit.setText)
+        self.subtabs.addTab(self.sftp_browser, "SFTP Files")
         outer.addWidget(self.subtabs, 1)
 
     # ------------------------------------------------------------------
@@ -196,9 +209,25 @@ class ClusterView(QWidget):
         self.lammps_exec_edit = QLineEdit("/home/bakridi/cuda_dev/build_gpu_2/lmp")
         self.lammps_exec_edit.setObjectName("PathInput")
         self.lammps_exec_edit.editingFinished.connect(self.regenerate_sbatch_preview)
+        self.browse_lammps_btn = QPushButton("Browse…")
+        self.browse_lammps_btn.setObjectName("SecondaryButton")
+        self.browse_lammps_btn.clicked.connect(self._browse_remote_lammps)
+
+        lmp_row = QHBoxLayout()
+        lmp_row.setSpacing(6)
+        lmp_row.addWidget(self.lammps_exec_edit, 1)
+        lmp_row.addWidget(self.browse_lammps_btn)
 
         self.remote_out_edit = QLineEdit("/home/bakridi/cuda_dev")
         self.remote_out_edit.setObjectName("PathInput")
+        self.browse_remote_out_btn = QPushButton("Browse…")
+        self.browse_remote_out_btn.setObjectName("SecondaryButton")
+        self.browse_remote_out_btn.clicked.connect(self._browse_remote_output_dir)
+
+        remote_out_row = QHBoxLayout()
+        remote_out_row.setSpacing(6)
+        remote_out_row.addWidget(self.remote_out_edit, 1)
+        remote_out_row.addWidget(self.browse_remote_out_btn)
 
         self.local_out_dir = _PathRow(
             "Local directory for downloaded job outputs",
@@ -207,9 +236,9 @@ class ClusterView(QWidget):
         )
 
         pgrid.addWidget(_make_label("LAMMPS Executable"), 0, 0)
-        pgrid.addWidget(self.lammps_exec_edit, 0, 1)
+        pgrid.addLayout(lmp_row, 0, 1)
         pgrid.addWidget(_make_label("Remote Output Dir"), 1, 0)
-        pgrid.addWidget(self.remote_out_edit, 1, 1)
+        pgrid.addLayout(remote_out_row, 1, 1)
         pgrid.addWidget(_make_label("Local Download Dir"), 2, 0)
         pgrid.addWidget(self.local_out_dir, 2, 1)
         pgrid.setColumnStretch(1, 1)
@@ -591,8 +620,11 @@ class ClusterView(QWidget):
             self.download_file_btn,
             self.btn_view_stdout,
             self.btn_view_lammps_log,
+            self.browse_remote_out_btn,
+            self.browse_lammps_btn,
         ):
             widget.setEnabled(connected)
+        self.sftp_browser.set_connected(connected)
         self.conn_badge.setObjectName("StatusBadgeOn" if connected else "StatusBadgeOff")
         self.conn_badge.setText(label if connected else "Disconnected")
         self.conn_badge.style().unpolish(self.conn_badge)
@@ -664,6 +696,38 @@ class ClusterView(QWidget):
         save_cluster_profile(self.build_connection_config(), self._profile_path)
         self.status_message.emit(f"Saved connection profile to {self._profile_path}", "info")
 
+    def _browse_remote_output_dir(self) -> None:
+        if not self._sftp.is_connected():
+            self.status_message.emit("Connect to SSH cluster first to browse remote folders.", "error")
+            return
+        start_dir = self.remote_out_edit.text().strip() or "~"
+        dlg = RemotePathDialog(
+            self._sftp,
+            initial_dir=start_dir,
+            mode="dir",
+            title="Choose Remote Output Directory",
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path:
+            self.remote_out_edit.setText(dlg.selected_path)
+
+    def _browse_remote_lammps(self) -> None:
+        if not self._sftp.is_connected():
+            self.status_message.emit("Connect to SSH cluster first to browse remote files.", "error")
+            return
+        current = self.lammps_exec_edit.text().strip()
+        start_dir = posixpath.dirname(current) if current else "~"
+        dlg = RemotePathDialog(
+            self._sftp,
+            initial_dir=start_dir or "~",
+            mode="file",
+            title="Choose Remote LAMMPS Executable",
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path:
+            self.lammps_exec_edit.setText(dlg.selected_path)
+            self.regenerate_sbatch_preview()
+
     # ------------------------------------------------------------------
     # Async worker dispatch
     # ------------------------------------------------------------------
@@ -685,6 +749,7 @@ class ClusterView(QWidget):
             self.log_message.emit(f"[Cluster] Connected -> {payload}")
             self.status_message.emit(f"Connected to {cfg.host}. {payload}", "success")
             self.refresh_jobs()
+            self.sftp_browser.navigate_to(cfg.remote_output_dir or "~")
         elif op_name == "submit" and isinstance(payload, SubmittedJob):
             self.submit_btn.setEnabled(True)
             msg = f"Submitted Slurm job {payload.job_id} in {payload.remote_dir}"
@@ -940,5 +1005,6 @@ class ClusterView(QWidget):
 
     def shutdown(self) -> None:
         self._poll_timer.stop()
+        self.sftp_browser.shutdown()
         self._persist_profile_if_configured()
         self._service.disconnect()

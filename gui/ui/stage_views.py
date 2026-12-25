@@ -180,6 +180,11 @@ class PolycrystalView(QWidget):
         self.rng_seed_spin.setRange(0, 2_147_483_647)
         self.rng_seed_spin.setValue(12345)
 
+        self.max_grains_spin = QSpinBox()
+        self.max_grains_spin.setRange(0, 100_000)
+        self.max_grains_spin.setSpecialValueText("Unlimited")
+        self.max_grains_spin.setValue(0)
+
         fields = [
             ("Lattice Constant a0 (Å)", self.a0_spin),
             ("Grain Diameter d (Å)", self.d_spin),
@@ -189,6 +194,7 @@ class PolycrystalView(QWidget):
             ("Seed Strategy", self.seed_strategy_combo),
             ("Clearing Mode (mode_per_clr)", self.mode_clr_spin),
             ("Random Seed", self.rng_seed_spin),
+            ("Max Grains", self.max_grains_spin),
         ]
         for idx, (lbl, widget) in enumerate(fields):
             r, c = divmod(idx, 2)
@@ -244,6 +250,7 @@ class PolycrystalView(QWidget):
             nbase=int(self.nbase_combo.currentData()),
             mode_per_clr=self.mode_clr_spin.value(),
             seed=self.rng_seed_spin.value(),
+            max_grains=self.max_grains_spin.value() or None,
             output_dir=Path(self.output_dir.text() or "output/polycrystal"),
         )
 

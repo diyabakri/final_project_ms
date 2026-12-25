@@ -22,6 +22,7 @@ class PolycrystalConfig:
     mode_per_clr: int = 2
     nbase: int = 2  # 4=FCC, 2=BCC, 1=SC
     seed: int = 12345
+    max_grains: int | None = None
     ag_clstr: Tuple[int, ...] = (15,)
     output_dir: Path = field(default_factory=lambda: Path("."))
 

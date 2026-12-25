@@ -82,6 +82,8 @@ class PolycrystalGenerator:
         self._report(f" nxl= {box.nxl}")
 
         xyz = self._seed_strategy.generate(box, self._rng)
+        if self._config.max_grains is not None and xyz.shape[0] > self._config.max_grains:
+            xyz = xyz[: self._config.max_grains]
         theta, phi, psi = generate_orientations(int(xyz.shape[0]), self._rng)
         gindx, gdist = sort_grain_distances_with_values(xyz, box)
         grains = GrainSet(xyz=xyz, theta=theta, phi=phi, psi=psi, gindx=gindx, gdist=gdist)

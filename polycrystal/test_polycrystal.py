@@ -183,7 +183,27 @@ class TestGrainAndSpatialPipeline(unittest.TestCase):
             self.assertGreater(len(surface_lines), 0)
             interface_lines = (out_dir / "interface.dat").read_text().splitlines()
             self.assertGreater(len(interface_lines), 0)  # ag_clstr=(15,) has label 2
-            self.assertEqual((out_dir / "allatoms_g.dat").read_text(), "")
+
+            g_lines = (out_dir / "allatoms_g.dat").read_text().splitlines()
+            self.assertEqual(g_lines[2], lines[2])  # same atom count as allatoms.dat
+            self.assertEqual(g_lines[3], f"{expected_nseed} atom types")
+            atoms_idx = g_lines.index("Atoms") + 2
+            grain_types = {int(row.split()[1]) for row in g_lines[atoms_idx:] if row.strip()}
+            self.assertGreater(len(grain_types), 1)
+            self.assertTrue(grain_types.issubset(range(1, expected_nseed + 1)))
+
+    def test_when_max_grains_set_then_caps_lattice_and_sets_random_seed_count(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            cfg = PolycrystalConfig(d=20.0, seed=12345, max_grains=5, output_dir=out_dir)
+            PolycrystalGenerator.from_config(cfg, reporter=lambda _: None).run()
+            g_lines = (out_dir / "allatoms_g.dat").read_text().splitlines()
+            self.assertEqual(g_lines[3], "5 atom types")
+
+        rand_cfg = PolycrystalConfig(d=20.0, key_seed=1, max_grains=4)
+        box = SimulationBox.from_config(rand_cfg)
+        seeds = create_seed_strategy(rand_cfg).generate(box, np.random.default_rng(7))
+        self.assertEqual(seeds.shape, (4, 3))
 
 
 def run_benchmark() -> None:

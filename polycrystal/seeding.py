@@ -91,7 +91,7 @@ def create_seed_strategy(
     cfg: PolycrystalConfig, reporter: Callable[[str], None] | None = None
 ) -> SeedStrategy:
     if cfg.key_seed == 1:
-        return RandomSeedStrategy(nseed=1, d=cfg.d, reporter=reporter)
+        return RandomSeedStrategy(nseed=cfg.max_grains or 1, d=cfg.d, reporter=reporter)
     n_lat_base = 4 if cfg.key_seed == 2 else 2
     return LatticeSeedStrategy(
         n_lat_grains=cfg.n_lat_grains,

@@ -27,6 +27,10 @@ class SlurmService:
     def __init__(self, ssh: SSHClientProtocol) -> None:
         self._ssh = ssh
 
+    @property
+    def ssh(self) -> SSHClientProtocol:
+        return self._ssh
+
     def connect(self, config: ClusterConnectionConfig) -> None:
         validate_connection_config(config)
         self._ssh.connect(config)

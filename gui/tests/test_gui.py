@@ -52,6 +52,12 @@ class TestPolycrystalJob(unittest.TestCase):
         with self.assertRaises(ValidationError):
             build_polycrystal_config(job)
 
+    def test_max_grains_propagates_and_validates(self) -> None:
+        cfg = build_polycrystal_config(PolycrystalJob(max_grains=8, output_dir=Path("out_poly")))
+        self.assertEqual(cfg.max_grains, 8)
+        with self.assertRaises(ValidationError):
+            build_polycrystal_config(PolycrystalJob(max_grains=0, output_dir=Path("out_poly")))
+
 
 SAMPLE_DUMP = (
     "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n1\n"

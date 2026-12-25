@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -14,8 +15,10 @@ from PyQt6.QtWidgets import QApplication
 
 from gui.cluster.models import (
     ClusterConnectionConfig,
+    RemoteEntry,
     SbatchJobSpec,
     SlurmJobRecord,
+    format_file_size,
     load_cluster_profile,
     parse_sacct_output,
     parse_sbatch_job_id,
@@ -24,10 +27,13 @@ from gui.cluster.models import (
     save_cluster_profile,
     validate_connection_config,
 )
+from gui.cluster.sftp_service import SftpService
 from gui.cluster.slurm_service import SlurmService
+from gui.cluster.workers import TransferThread
 from gui.models import ValidationError
 from gui.ui.cluster_view import ClusterView
 from gui.ui.main_window import MainWindow
+from gui.ui.sftp_browser import SftpBrowserWidget
 
 
 class FakeSSHClient:
@@ -62,17 +68,43 @@ class FakeSSHClient:
     def upload_bytes(self, content: bytes, remote_path: str) -> None:
         self.uploaded[remote_path] = content
 
-    def upload_file(self, local_path: Path, remote_path: str) -> None:
-        self.uploaded[remote_path] = local_path.read_bytes()
+    def upload_file(self, local_path: Path, remote_path: str, progress_cb=None) -> None:
+        data = local_path.read_bytes()
+        self.uploaded[remote_path] = data
+        if progress_cb is not None:
+            progress_cb(len(data) // 2, len(data))
+            progress_cb(len(data), len(data))
 
     def list_remote_files(self, remote_dir: str) -> list[str]:
         return sorted(self.remote_files.get(remote_dir, {}).keys())
 
-    def download_file(self, remote_path: str, local_path: Path) -> None:
+    def list_remote_dir(self, remote_dir: str) -> tuple[str, list[RemoteEntry]]:
+        canonical = "/home/alice" if remote_dir in ("~", "") else remote_dir.rstrip("/") or "/"
+        entries: list[RemoteEntry] = []
+        prefix = "/" if canonical == "/" else canonical + "/"
+        seen_dirs: set[str] = set()
+        for folder in self.remote_files:
+            if folder.startswith(prefix):
+                rel = folder[len(prefix):]
+                top = rel.split("/", 1)[0]
+                if top and top not in seen_dirs:
+                    seen_dirs.add(top)
+                    entries.append(RemoteEntry(name=top, path=f"{prefix}{top}", is_dir=True))
+        for fname, content in self.remote_files.get(canonical, {}).items():
+            entries.append(
+                RemoteEntry(name=fname, path=f"{prefix}{fname}", is_dir=False, size=len(content))
+            )
+        entries.sort(key=lambda e: (not e.is_dir, e.name.lower()))
+        return canonical, entries
+
+    def download_file(self, remote_path: str, local_path: Path, progress_cb=None) -> None:
         parent, name = remote_path.rsplit("/", 1)
         data = self.remote_files[parent][name]
         local_path.parent.mkdir(parents=True, exist_ok=True)
         local_path.write_bytes(data)
+        if progress_cb is not None:
+            progress_cb(len(data) // 2, len(data))
+            progress_cb(len(data), len(data))
 
 
 class TestClusterModels(unittest.TestCase):
@@ -288,12 +320,14 @@ class TestClusterWindowIntegration(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._app = QApplication.instance() or QApplication([])
 
-    def test_main_window_has_cluster_tab_with_three_subtabs(self) -> None:
+    def test_main_window_has_cluster_tab_with_four_subtabs(self) -> None:
         win = MainWindow()
         try:
             win.select_stage(4)
             self.assertEqual(win.current_stage_index(), 4)
-            self.assertEqual(win.cluster_view.subtabs.count(), 3)
+            self.assertEqual(win.cluster_view.subtabs.count(), 4)
+            self.assertFalse(win.cluster_view.browse_remote_out_btn.isEnabled())
+            self.assertFalse(win.cluster_view.browse_lammps_btn.isEnabled())
             self.assertTrue(win._log.isHidden())
             self.assertTrue(win.cluster_view.advanced_panel.isHidden())
 
@@ -335,6 +369,92 @@ class TestClusterWindowIntegration(unittest.TestCase):
                 self.assertEqual(view2.remote_out_edit.text(), "/home/bakridi/cuda_dev")
             finally:
                 view2.shutdown()
+
+
+class TestSftpService(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ssh = FakeSSHClient()
+        self.ssh.connected = True
+        self.sftp = SftpService(self.ssh)
+
+    def test_list_dir_returns_directories_first_and_formats_size(self) -> None:
+        self.ssh.remote_files["/home/alice"] = {"b.txt": b"12345", "a.dat": b"x"}
+        self.ssh.remote_files["/home/alice/runs"] = {}
+        canonical, entries = self.sftp.list_dir("~")
+        self.assertEqual(canonical, "/home/alice")
+        self.assertEqual([e.name for e in entries], ["runs", "a.dat", "b.txt"])
+        self.assertTrue(entries[0].is_dir)
+        self.assertEqual(format_file_size(512), "512 B")
+        self.assertEqual(format_file_size(2048), "2.0 KB")
+
+    def test_upload_files_and_make_dir_validate_inputs(self) -> None:
+        created = self.sftp.make_dir("/home/alice", "new_run")
+        self.assertEqual(created, "/home/alice/new_run")
+        self.assertIn("/home/alice/new_run", self.ssh.remote_files)
+
+        with self.assertRaises(ValidationError):
+            self.sftp.make_dir("/home/alice", "bad/name")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            f1 = Path(tmp) / "atoms.dat"
+            f1.write_text("hello")
+            uploaded = self.sftp.upload_files([f1], "/home/alice/new_run")
+            self.assertEqual(uploaded, ["/home/alice/new_run/atoms.dat"])
+            self.assertEqual(self.ssh.uploaded["/home/alice/new_run/atoms.dat"], b"hello")
+
+            with self.assertRaises(FileNotFoundError):
+                self.sftp.upload_files([Path(tmp) / "missing.dat"], "/home/alice")
+
+    def test_download_dir_downloads_nested_files(self) -> None:
+        self.ssh.remote_files["/home/alice/run1"] = {"log.lammps": b"ok"}
+        self.ssh.remote_files["/home/alice/run1/sub"] = {"dump.0": b"atoms"}
+        events: list[tuple[int, int, str]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = self.sftp.download_dir(
+                "/home/alice/run1", Path(tmp), progress_cb=lambda t, tot, n: events.append((t, tot, n))
+            )
+            self.assertEqual(len(saved), 2)
+            self.assertEqual((Path(tmp) / "log.lammps").read_bytes(), b"ok")
+            self.assertEqual((Path(tmp) / "sub" / "dump.0").read_bytes(), b"atoms")
+            self.assertGreater(len(events), 0)
+            self.assertEqual(events[-1][:2], (7, 7))
+
+    def test_transfer_thread_runs_off_main_thread_and_updates_progress_bars(self) -> None:
+        _app = QApplication.instance() or QApplication([])
+        worker_tid: list[int] = []
+        progress_seen: list[tuple[str, int, int, str]] = []
+        done_seen: list[tuple[str, object]] = []
+
+        def _work(cb) -> str:
+            worker_tid.append(threading.get_ident())
+            cb(50, 100, "atoms.dat")
+            cb(100, 100, "atoms.dat")
+            return "ok"
+
+        thread = TransferThread("upload", _work, min_interval_s=0.0)
+        thread.progress.connect(lambda op, t, tot, lbl: progress_seen.append((op, t, tot, lbl)))
+        thread.succeeded.connect(lambda op, res: done_seen.append((op, res)))
+        thread.start()
+        self.assertTrue(thread.wait(3000))
+        _app.processEvents()
+
+        self.assertEqual(len(worker_tid), 1)
+        self.assertNotEqual(worker_tid[0], threading.get_ident())
+        self.assertEqual(done_seen, [("upload", "ok")])
+        self.assertEqual(progress_seen[-1], ("upload", 100, 100, "atoms.dat"))
+
+        browser = SftpBrowserWidget(self.sftp)
+        try:
+            browser._on_transfer_progress("upload", 50, 100, "atoms.dat")
+            self.assertEqual(browser.upload_progress_bar.value(), 50)
+            self.assertIn("Uploading atoms.dat", browser.upload_progress_lbl.text())
+
+            browser._on_transfer_progress("download", 75, 100, "dump.0")
+            self.assertEqual(browser.download_progress_bar.value(), 75)
+            self.assertIn("Downloading dump.0", browser.download_progress_lbl.text())
+        finally:
+            browser.shutdown()
+            browser.close()
 
 
 if __name__ == "__main__":

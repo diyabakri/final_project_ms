@@ -76,6 +76,24 @@ class SubmittedJob:
     script_name: str
 
 
+@dataclass(frozen=True, slots=True)
+class RemoteEntry:
+    name: str
+    path: str
+    is_dir: bool
+    size: int = 0
+    mtime: int = 0
+
+
+def format_file_size(size: int) -> str:
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024.0 or unit == "TB":
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{int(size)} B"
+
+
 def validate_connection_config(config: ClusterConnectionConfig) -> None:
     if not config.host.strip():
         raise ValidationError("Cluster host / IP is required.")

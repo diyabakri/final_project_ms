@@ -109,7 +109,42 @@ class FortranDiagnosticsWriter:
         self._write_neighbseed(grains)
         self._write_sizedistrib(atoms)
         self._write_atom_cuts(atoms, box)
-        (self._output_dir / "allatoms_g.dat").write_text("")
+        self._write_grain_colored_atoms(grains, atoms, box)
+
+    def _write_grain_colored_atoms(
+        self, grains: GrainSet, atoms: AtomCloud, box: SimulationBox
+    ) -> None:
+        mask = atoms.nlabel != 0
+        ik = int(np.count_nonzero(mask))
+        max_grain = int(atoms.ngrain[mask].max()) + 1 if ik > 0 else 1
+        n_types = max(grains.count, max_grain, 1)
+
+        out_path = self._output_dir / "allatoms_g.dat"
+        header = (
+            f"# grain-colored atoms for OVITO (atom_type = grain_id 1..{n_types})\n\n"
+            f"{ik} atoms\n"
+            f"{n_types} atom types\n"
+            f"{-box.xlhalf:.4f} {box.xlhalf:.4f} xlo xhi\n"
+            f"{-box.ylhalf:.4f} {box.ylhalf:.4f} ylo yhi\n"
+            f"{-box.zlhalf:.4f} {box.zlhalf:.4f} zlo zhi\n\n"
+            "Atoms\n\n"
+        )
+
+        xs = atoms.xd[mask].tolist()
+        ys = atoms.yd[mask].tolist()
+        zs = atoms.zd[mask].tolist()
+        gs = (atoms.ngrain[mask] + 1).tolist()
+
+        with out_path.open("w") as f:
+            f.write(header)
+            chunk_size = 50_000
+            for start in range(0, ik, chunk_size):
+                end = min(start + chunk_size, ik)
+                lines = [
+                    f"{idx:9d} {gs[j]:9d} {xs[j]:10.4f} {ys[j]:10.4f} {zs[j]:10.4f}\n"
+                    for idx, j in enumerate(range(start, end), start=start + 1)
+                ]
+                f.write("".join(lines))
 
     def _write_dataseed(self, grains: GrainSet) -> None:
         lines = [" #  X    Y    Z    THETA    PHI     PSI\n"]
