@@ -14,10 +14,12 @@ from PyQt6.QtWidgets import QApplication
 from gui.models import (
     GrainAnalysisJob,
     IntersectionsJob,
+    MobileDislocationJob,
     PolycrystalJob,
     ValidationError,
     build_grain_analysis_configs,
     build_intersections_argv,
+    build_mobile_dislocation_config,
     build_polycrystal_config,
 )
 from gui.ui.main_window import MainWindow
@@ -146,6 +148,47 @@ class TestGrainAnalysisJob(unittest.TestCase):
             build_grain_analysis_configs(job)
 
 
+class TestMobileDislocationJob(unittest.TestCase):
+    def test_single_pair_validates_files_and_builds_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_f = root / "stp.dmp.d.1"
+            final_f = root / "stp.dmp.1"
+            init_f.write_text(SAMPLE_DUMP)
+            final_f.write_text(SAMPLE_DUMP)
+            job = MobileDislocationJob(
+                mode="single",
+                initial_file=init_f,
+                final_file=final_f,
+                output_file=root / "out.dmp",
+                r_min=0.8,
+                r_max=5.0,
+                neighbor_cutoff=3.0,
+                cos_theta_max=0.9,
+                min_atoms=6,
+            )
+            cfg = build_mobile_dislocation_config(job)
+            self.assertEqual(cfg.r_min, 0.8)
+            self.assertEqual(cfg.r_max, 5.0)
+            self.assertEqual(cfg.min_atoms, 6)
+
+    def test_invalid_thresholds_raise_validation_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            job = MobileDislocationJob(
+                mode="processed_folder",
+                folder=Path(tmp),
+                r_min=5.0,
+                r_max=2.0,
+            )
+            with self.assertRaises(ValidationError):
+                build_mobile_dislocation_config(job)
+
+    def test_missing_folder_raises_validation_error(self) -> None:
+        job = MobileDislocationJob(mode="gz_raw_folder", folder=Path("no_such_dir_12345"))
+        with self.assertRaises(ValidationError):
+            build_mobile_dislocation_config(job)
+
+
 class TestMainWindow(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -168,6 +211,20 @@ class TestMainWindow(unittest.TestCase):
         win.handoff_to_grain_analysis(Path("addiv.dat"))
         self.assertEqual(win.current_stage_index(), 2)
         self.assertIn(str(Path("addiv.dat")), win.grain_view.selected_files())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            win.handoff_to_mobile_dislocations(tmp_dir)
+            self.assertEqual(win.current_stage_index(), 3)
+            self.assertEqual(win.mobile_disloc_view.folder_text(), str(tmp_dir))
+        win.close()
+
+    def test_invalid_mobile_dislocations_run_shows_inline_banner(self) -> None:
+        win = MainWindow()
+        win.select_stage(3)
+        win.trigger_mobile_dislocations_run()
+        self.assertTrue(win.banner_is_visible())
+        self.assertIn("not found", win.banner_text().lower())
         win.close()
 
     def test_invalid_run_shows_inline_banner_without_crashing(self) -> None:

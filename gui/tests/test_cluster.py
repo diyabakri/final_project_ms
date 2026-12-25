@@ -291,8 +291,8 @@ class TestClusterWindowIntegration(unittest.TestCase):
     def test_main_window_has_cluster_tab_with_three_subtabs(self) -> None:
         win = MainWindow()
         try:
-            win.select_stage(3)
-            self.assertEqual(win.current_stage_index(), 3)
+            win.select_stage(4)
+            self.assertEqual(win.current_stage_index(), 4)
             self.assertEqual(win.cluster_view.subtabs.count(), 3)
             self.assertTrue(win._log.isHidden())
             self.assertTrue(win.cluster_view.advanced_panel.isHidden())

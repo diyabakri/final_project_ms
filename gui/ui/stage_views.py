@@ -1,4 +1,4 @@
-"""Stage configuration forms for Polycrystal, Intersections, and Grain Analysis."""
+"""Stage configuration forms for Polycrystal, Intersections, Grain Analysis, and Mobile Dislocations."""
 
 from __future__ import annotations
 
@@ -25,7 +25,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from gui.models import GrainAnalysisJob, IntersectionsJob, PolycrystalJob
+from gui.models import (
+    GrainAnalysisJob,
+    IntersectionsJob,
+    MobileDislocationJob,
+    PolycrystalJob,
+)
 
 
 def _make_card(title: str, subtitle: str | None = None) -> tuple[QFrame, QVBoxLayout]:
@@ -390,9 +395,11 @@ class IntersectionsView(QWidget):
 
 class GrainAnalysisView(QWidget):
     run_requested = pyqtSignal()
+    handoff_requested = pyqtSignal(Path)
 
     def __init__(self) -> None:
         super().__init__()
+        self._last_output: Path | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
@@ -550,10 +557,18 @@ class GrainAnalysisView(QWidget):
         layout.addWidget(param_card)
 
         actions = QHBoxLayout()
+        actions.setSpacing(10)
         self.run_btn = QPushButton("Run Grain Analysis")
         self.run_btn.setObjectName("PrimaryButton")
         self.run_btn.clicked.connect(self.run_requested.emit)
+
+        self.handoff_btn = QPushButton("Send Output to Stage 4")
+        self.handoff_btn.setObjectName("SecondaryButton")
+        self.handoff_btn.setEnabled(False)
+        self.handoff_btn.clicked.connect(self._emit_handoff)
+
         actions.addWidget(self.run_btn)
+        actions.addWidget(self.handoff_btn)
         actions.addStretch(1)
         layout.addLayout(actions)
         layout.addStretch(1)
@@ -597,6 +612,14 @@ class GrainAnalysisView(QWidget):
             self.file_list.insertItem(target, item)
             self.file_list.setCurrentRow(target)
 
+    def _emit_handoff(self) -> None:
+        if self._last_output is not None:
+            self.handoff_requested.emit(self._last_output)
+
+    def set_last_output(self, path: Path) -> None:
+        self._last_output = path
+        self.handoff_btn.setEnabled(True)
+
     def set_busy(self, busy: bool) -> None:
         self.run_btn.setEnabled(not busy)
 
@@ -617,4 +640,175 @@ class GrainAnalysisView(QWidget):
             export_dump=self.export_dump_cb.isChecked(),
             legacy_text_outputs=self.legacy_txt_cb.isChecked(),
             enable_markers=self.markers_cb.isChecked(),
+        )
+
+
+class MobileDislocationsView(QWidget):
+    run_requested = pyqtSignal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(16)
+
+        title = QLabel("4. Mobile Dislocations")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel(
+            "Compare paired LAMMPS dump files using periodic KD-tree clustering (no OVITO required). "
+            "Appends group, dx, dy, dz, displacement columns and writes moving_dislocations_count.txt."
+        )
+        subtitle.setObjectName("CaptionText")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        # Input mode card
+        in_card, in_layout = _make_card(
+            "Dump Pair Source",
+            "Compare one explicit initial/final pair, or batch-scan a folder of processed or raw .gz dump pairs.",
+        )
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(16)
+        self.single_radio = QRadioButton("Single Pair")
+        self.processed_radio = QRadioButton("Folder (Processed In-Place)")
+        self.gz_raw_radio = QRadioButton("Folder (Raw .gz)")
+        self.single_radio.setChecked(True)
+        for rb in (self.single_radio, self.processed_radio, self.gz_raw_radio):
+            rb.toggled.connect(self._sync_mode_visibility)
+            mode_row.addWidget(rb)
+        mode_row.addStretch(1)
+        in_layout.addLayout(mode_row)
+
+        # Single-pair inputs
+        self._single_container = QWidget()
+        single_layout = QVBoxLayout(self._single_container)
+        single_layout.setContentsMargins(0, 0, 0, 0)
+        single_layout.setSpacing(8)
+
+        self.initial_file = _PathRow("Initial/reference dump file (old positions)")
+        self.final_file = _PathRow("Final dump file (new positions)")
+        self.output_file = _PathRow(
+            "Output annotated dump file",
+            default="output/mobile_dislocations/stp.dmp.group.out",
+        )
+        single_layout.addWidget(_make_label("Initial Dump File"))
+        single_layout.addWidget(self.initial_file)
+        single_layout.addWidget(_make_label("Final Dump File"))
+        single_layout.addWidget(self.final_file)
+        single_layout.addWidget(_make_label("Output Dump File"))
+        single_layout.addWidget(self.output_file)
+        in_layout.addWidget(self._single_container)
+
+        # Folder-scan input
+        self._folder_container = QWidget()
+        folder_layout = QVBoxLayout(self._folder_container)
+        folder_layout.setContentsMargins(0, 0, 0, 0)
+        folder_layout.setSpacing(8)
+        self.folder_path = _PathRow("Folder containing stp.dmp.d.* and stp.dmp.* pairs", directory=True)
+        folder_layout.addWidget(_make_label("Dump Folder"))
+        folder_layout.addWidget(self.folder_path)
+        in_layout.addWidget(self._folder_container)
+        self._folder_container.setVisible(False)
+
+        layout.addWidget(in_card)
+
+        # Clustering thresholds card
+        param_card, param_layout = _make_card("Clustering Parameters")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(10)
+
+        self.r_min_spin = QDoubleSpinBox()
+        self.r_min_spin.setRange(0.0, 100.0)
+        self.r_min_spin.setDecimals(2)
+        self.r_min_spin.setSingleStep(0.1)
+        self.r_min_spin.setValue(0.8)
+
+        self.r_max_spin = QDoubleSpinBox()
+        self.r_max_spin.setRange(0.1, 1000.0)
+        self.r_max_spin.setDecimals(2)
+        self.r_max_spin.setSingleStep(0.5)
+        self.r_max_spin.setValue(5.0)
+
+        self.cutoff_spin = QDoubleSpinBox()
+        self.cutoff_spin.setRange(0.1, 100.0)
+        self.cutoff_spin.setDecimals(2)
+        self.cutoff_spin.setSingleStep(0.25)
+        self.cutoff_spin.setValue(3.0)
+
+        self.cos_theta_spin = QDoubleSpinBox()
+        self.cos_theta_spin.setRange(0.0, 0.999)
+        self.cos_theta_spin.setDecimals(3)
+        self.cos_theta_spin.setSingleStep(0.02)
+        self.cos_theta_spin.setValue(0.9)
+
+        self.min_atoms_spin = QSpinBox()
+        self.min_atoms_spin.setRange(1, 100_000)
+        self.min_atoms_spin.setValue(6)
+
+        fields = [
+            ("Min Displacement R_min (Å)", self.r_min_spin),
+            ("Max Displacement R_max (Å)", self.r_max_spin),
+            ("Neighbor Cutoff D (Å)", self.cutoff_spin),
+            ("Direction Alignment |cos θ|", self.cos_theta_spin),
+            ("Min Atoms per Dislocation N", self.min_atoms_spin),
+        ]
+        for idx, (lbl, widget) in enumerate(fields):
+            r, c = divmod(idx, 2)
+            grid.addWidget(_make_label(lbl), r * 2, c)
+            grid.addWidget(widget, r * 2 + 1, c)
+        param_layout.addLayout(grid)
+        layout.addWidget(param_card)
+
+        actions = QHBoxLayout()
+        self.run_btn = QPushButton("Run Mobile Dislocations")
+        self.run_btn.setObjectName("PrimaryButton")
+        self.run_btn.clicked.connect(self.run_requested.emit)
+        actions.addWidget(self.run_btn)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        layout.addStretch(1)
+
+        outer.addWidget(_wrap_scroll(body))
+
+    def _sync_mode_visibility(self) -> None:
+        is_single = self.single_radio.isChecked()
+        self._single_container.setVisible(is_single)
+        self._folder_container.setVisible(not is_single)
+
+    def set_folder(self, path: str) -> None:
+        self.processed_radio.setChecked(True)
+        self.folder_path.set_text(path)
+
+    def folder_text(self) -> str:
+        return self.folder_path.text()
+
+    def set_busy(self, busy: bool) -> None:
+        self.run_btn.setEnabled(not busy)
+
+    def build_job(self) -> MobileDislocationJob:
+        if self.single_radio.isChecked():
+            mode = "single"
+        elif self.gz_raw_radio.isChecked():
+            mode = "gz_raw_folder"
+        else:
+            mode = "processed_folder"
+
+        return MobileDislocationJob(
+            mode=mode,
+            initial_file=Path(self.initial_file.text()),
+            final_file=Path(self.final_file.text()),
+            output_file=Path(self.output_file.text() or "output/mobile_dislocations/stp.dmp.group.out"),
+            folder=Path(self.folder_path.text()),
+            r_min=self.r_min_spin.value(),
+            r_max=self.r_max_spin.value(),
+            neighbor_cutoff=self.cutoff_spin.value(),
+            cos_theta_max=self.cos_theta_spin.value(),
+            min_atoms=self.min_atoms_spin.value(),
         )

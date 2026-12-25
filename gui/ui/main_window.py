@@ -1,4 +1,4 @@
-"""Main application window coordinating the 3-stage simulation pipeline."""
+"""Main application window coordinating the 4-stage simulation pipeline."""
 
 from __future__ import annotations
 
@@ -23,14 +23,21 @@ from gui.models import (
     ValidationError,
     build_grain_analysis_configs,
     build_intersections_argv,
+    build_mobile_dislocation_config,
     build_polycrystal_config,
 )
 from gui.ui.cluster_view import ClusterView
-from gui.ui.stage_views import GrainAnalysisView, IntersectionsView, PolycrystalView
+from gui.ui.stage_views import (
+    GrainAnalysisView,
+    IntersectionsView,
+    MobileDislocationsView,
+    PolycrystalView,
+)
 from gui.workers import (
     BaseStageWorker,
     GrainAnalysisWorker,
     IntersectionsWorker,
+    MobileDislocationWorker,
     PolycrystalWorker,
 )
 
@@ -75,7 +82,7 @@ class MainWindow(QMainWindow):
 
         app_title = QLabel("Atom Pipeline")
         app_title.setObjectName("AppTitle")
-        app_sub = QLabel("Polycrystal -> Defects -> GBs")
+        app_sub = QLabel("Polycrystal -> Defects -> GBs -> Dislocations")
         app_sub.setObjectName("CaptionText")
         side_layout.addWidget(app_title)
         side_layout.addWidget(app_sub)
@@ -86,7 +93,8 @@ class MainWindow(QMainWindow):
             "1. Polycrystal\n    Generate grains",
             "2. Intersections\n    Insert vacancies & interstitials",
             "3. Grain Analysis\n    Track boundaries & movement",
-            "4. Cluster\n    Slurm SSH & LAMMPS jobs",
+            "4. Mobile Dislocations\n    Pairwise dump clustering",
+            "5. Cluster\n    Slurm SSH & LAMMPS jobs",
         ]
         for idx, text in enumerate(nav_labels):
             btn = QPushButton(text)
@@ -97,7 +105,7 @@ class MainWindow(QMainWindow):
             self._nav_buttons.append(btn)
 
         side_layout.addStretch(1)
-        hint = QLabel("Shortcuts: Ctrl+1/2/3/4 switch tab\nEsc dismisses status banner")
+        hint = QLabel("Shortcuts: Ctrl+1/2/3/4/5 switch tab\nEsc dismisses status banner")
         hint.setObjectName("CaptionText")
         hint.setWordWrap(True)
         side_layout.addWidget(hint)
@@ -138,6 +146,7 @@ class MainWindow(QMainWindow):
         self.polycrystal_view = PolycrystalView()
         self.intersections_view = IntersectionsView()
         self.grain_view = GrainAnalysisView()
+        self.mobile_disloc_view = MobileDislocationsView()
         self.cluster_view = ClusterView()
 
         self.polycrystal_view.run_requested.connect(self.trigger_polycrystal_run)
@@ -145,6 +154,8 @@ class MainWindow(QMainWindow):
         self.intersections_view.run_requested.connect(self.trigger_intersections_run)
         self.intersections_view.handoff_requested.connect(self.handoff_to_grain_analysis)
         self.grain_view.run_requested.connect(self.trigger_grain_analysis_run)
+        self.grain_view.handoff_requested.connect(self.handoff_to_mobile_dislocations)
+        self.mobile_disloc_view.run_requested.connect(self.trigger_mobile_dislocations_run)
         self.cluster_view.status_message.connect(
             lambda msg, kind: self.show_banner(msg, kind=kind)
         )
@@ -153,6 +164,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self.polycrystal_view)
         self._stack.addWidget(self.intersections_view)
         self._stack.addWidget(self.grain_view)
+        self._stack.addWidget(self.mobile_disloc_view)
         self._stack.addWidget(self.cluster_view)
         right_layout.addWidget(self._stack, 1)
 
@@ -212,6 +224,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+2"), self).activated.connect(lambda: self.select_stage(1))
         QShortcut(QKeySequence("Ctrl+3"), self).activated.connect(lambda: self.select_stage(2))
         QShortcut(QKeySequence("Ctrl+4"), self).activated.connect(lambda: self.select_stage(3))
+        QShortcut(QKeySequence("Ctrl+5"), self).activated.connect(lambda: self.select_stage(4))
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self).activated.connect(self.hide_banner)
 
     def closeEvent(self, event) -> None:
@@ -224,7 +237,7 @@ class MainWindow(QMainWindow):
         for i, btn in enumerate(self._nav_buttons):
             btn.setChecked(i == index)
         # Collapse local execution log on Cluster tab so job outputs get full height.
-        self.set_execution_log_visible(index != 3)
+        self.set_execution_log_visible(index != self._stack.indexOf(self.cluster_view))
 
     def set_execution_log_visible(self, visible: bool) -> None:
         self._log.setVisible(visible)
@@ -246,6 +259,12 @@ class MainWindow(QMainWindow):
         self.grain_view.add_input_file(str(output_path))
         self.select_stage(2)
         self.show_banner(f"Added Stage 2 output to Stage 3 queue: {output_path}", kind="info")
+
+    def handoff_to_mobile_dislocations(self, output_path: Path) -> None:
+        folder = output_path if output_path.is_dir() else output_path.parent
+        self.mobile_disloc_view.set_folder(str(folder))
+        self.select_stage(3)
+        self.show_banner(f"Loaded Stage 3 output folder into Stage 4: {folder}", kind="info")
 
     # Inline status banner
     def show_banner(self, message: str, *, kind: str = "info") -> None:
@@ -270,6 +289,7 @@ class MainWindow(QMainWindow):
         self.polycrystal_view.set_busy(busy)
         self.intersections_view.set_busy(busy)
         self.grain_view.set_busy(busy)
+        self.mobile_disloc_view.set_busy(busy)
         self._progress.setVisible(busy)
         self._cancel_btn.setEnabled(busy)
 
@@ -301,6 +321,8 @@ class MainWindow(QMainWindow):
             self.polycrystal_view.set_last_output(out)
         elif stage_name == "intersections":
             self.intersections_view.set_last_output(out)
+        elif stage_name == "grain_analysis":
+            self.grain_view.set_last_output(out)
         self.show_banner(f"{stage_name} finished -> {output_path}", kind="success")
 
     def _on_worker_failed(self, stage_name: str, error_msg: str) -> None:
@@ -334,3 +356,12 @@ class MainWindow(QMainWindow):
             self.show_banner(str(exc), kind="error")
             return
         self._start_worker(GrainAnalysisWorker(configs))
+
+    def trigger_mobile_dislocations_run(self) -> None:
+        try:
+            job = self.mobile_disloc_view.build_job()
+            config = build_mobile_dislocation_config(job)
+        except ValidationError as exc:
+            self.show_banner(str(exc), kind="error")
+            return
+        self._start_worker(MobileDislocationWorker(job, config))

@@ -13,6 +13,9 @@ from PyQt6.QtCore import QObject, QRunnable, pyqtSignal
 
 from grain_analysis.config import AnalysisConfig
 from grain_analysis.pipeline import run_analysis
+from gui.models import MobileDislocationJob
+from mobile_dislocations.models import MobileDislocationConfig
+from mobile_dislocations.pipeline import MobileDislocationPipeline
 from polycrystal.generator import PolycrystalGenerator
 from polycrystal.models import PolycrystalConfig
 
@@ -159,5 +162,41 @@ class GrainAnalysisWorker(BaseStageWorker):
                 self.stage_name,
                 f"Missing dependency: {exc}. Install 'ovito' in this Python environment to run Grain Analysis.",
             )
+        except Exception as exc:
+            self.signals.failed.emit(self.stage_name, str(exc))
+
+
+class MobileDislocationWorker(BaseStageWorker):
+    """Runs mobile_dislocations pipeline off the GUI thread with cancellation."""
+
+    def __init__(self, job: MobileDislocationJob, config: MobileDislocationConfig) -> None:
+        super().__init__("mobile_dislocations")
+        self._job = job
+        self._config = config
+
+    def run(self) -> None:
+        t0 = time.perf_counter()
+        try:
+            pipeline = MobileDislocationPipeline(
+                config=self._config,
+                reporter=lambda msg: self.signals.log_line.emit(f"[Mobile Dislocations] {msg}"),
+                is_cancelled=self.is_cancelled,
+            )
+            if self._job.mode == "single":
+                counts = pipeline.run_single(
+                    Path(self._job.initial_file),
+                    Path(self._job.final_file),
+                    Path(self._job.output_file),
+                )
+                primary_out = Path(self._job.output_file)
+            else:
+                counts = pipeline.run_folder(Path(self._job.folder), mode=self._job.mode)
+                primary_out = Path(self._job.folder) / "moving_dislocations_count.txt"
+
+            elapsed = time.perf_counter() - t0
+            self.signals.log_line.emit(
+                f"[Mobile Dislocations] Processed {len(counts)} pair(s) in {elapsed:.2f}s -> {primary_out}"
+            )
+            self.signals.finished.emit(self.stage_name, str(primary_out))
         except Exception as exc:
             self.signals.failed.emit(self.stage_name, str(exc))

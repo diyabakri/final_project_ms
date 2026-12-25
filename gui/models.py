@@ -11,6 +11,7 @@ from grain_analysis.config import (
     GrainConfig,
     MarkerConfig,
 )
+from mobile_dislocations.models import MobileDislocationConfig, ScanMode
 from polycrystal.models import PolycrystalConfig
 
 
@@ -191,3 +192,46 @@ def build_grain_analysis_configs(job: GrainAnalysisJob) -> list[AnalysisConfig]:
         ]
 
     raise ValidationError(f"Unknown input mode: {job.mode}")
+
+
+@dataclass(frozen=True, slots=True)
+class MobileDislocationJob:
+    mode: ScanMode = "single"
+    initial_file: Path = Path("")
+    final_file: Path = Path("")
+    output_file: Path = Path("output/mobile_dislocations/stp.dmp.group.out")
+    folder: Path = Path("")
+    r_min: float = 0.8
+    r_max: float = 5.0
+    neighbor_cutoff: float = 3.0
+    cos_theta_max: float = 0.9
+    min_atoms: int = 6
+
+
+def build_mobile_dislocation_config(job: MobileDislocationJob) -> MobileDislocationConfig:
+    try:
+        config = MobileDislocationConfig(
+            r_min=job.r_min,
+            r_max=job.r_max,
+            neighbor_cutoff=job.neighbor_cutoff,
+            cos_theta_max=job.cos_theta_max,
+            min_atoms=job.min_atoms,
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+    if job.mode == "single":
+        if not str(job.initial_file).strip() or not Path(job.initial_file).is_file():
+            raise ValidationError(f"Initial dump file not found: {job.initial_file}")
+        if not str(job.final_file).strip() or not Path(job.final_file).is_file():
+            raise ValidationError(f"Final dump file not found: {job.final_file}")
+        if not str(job.output_file).strip():
+            raise ValidationError("Output dump file path cannot be empty.")
+        return config
+
+    if job.mode in ("processed_folder", "gz_raw_folder"):
+        if not str(job.folder).strip() or not Path(job.folder).is_dir():
+            raise ValidationError(f"Dump folder not found: {job.folder}")
+        return config
+
+    raise ValidationError(f"Unknown scan mode: {job.mode}")
