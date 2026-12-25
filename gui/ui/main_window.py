@@ -25,6 +25,7 @@ from gui.models import (
     build_intersections_argv,
     build_polycrystal_config,
 )
+from gui.ui.cluster_view import ClusterView
 from gui.ui.stage_views import GrainAnalysisView, IntersectionsView, PolycrystalView
 from gui.workers import (
     BaseStageWorker,
@@ -85,6 +86,7 @@ class MainWindow(QMainWindow):
             "1. Polycrystal\n    Generate grains",
             "2. Intersections\n    Insert vacancies & interstitials",
             "3. Grain Analysis\n    Track boundaries & movement",
+            "4. Cluster\n    Slurm SSH & LAMMPS jobs",
         ]
         for idx, text in enumerate(nav_labels):
             btn = QPushButton(text)
@@ -95,7 +97,7 @@ class MainWindow(QMainWindow):
             self._nav_buttons.append(btn)
 
         side_layout.addStretch(1)
-        hint = QLabel("Shortcuts: Ctrl+1/2/3 switch stage\nEsc dismisses status banner")
+        hint = QLabel("Shortcuts: Ctrl+1/2/3/4 switch tab\nEsc dismisses status banner")
         hint.setObjectName("CaptionText")
         hint.setWordWrap(True)
         side_layout.addWidget(hint)
@@ -136,16 +138,22 @@ class MainWindow(QMainWindow):
         self.polycrystal_view = PolycrystalView()
         self.intersections_view = IntersectionsView()
         self.grain_view = GrainAnalysisView()
+        self.cluster_view = ClusterView()
 
         self.polycrystal_view.run_requested.connect(self.trigger_polycrystal_run)
         self.polycrystal_view.handoff_requested.connect(self.handoff_to_intersections)
         self.intersections_view.run_requested.connect(self.trigger_intersections_run)
         self.intersections_view.handoff_requested.connect(self.handoff_to_grain_analysis)
         self.grain_view.run_requested.connect(self.trigger_grain_analysis_run)
+        self.cluster_view.status_message.connect(
+            lambda msg, kind: self.show_banner(msg, kind=kind)
+        )
+        self.cluster_view.log_message.connect(self._append_log)
 
         self._stack.addWidget(self.polycrystal_view)
         self._stack.addWidget(self.intersections_view)
         self._stack.addWidget(self.grain_view)
+        self._stack.addWidget(self.cluster_view)
         right_layout.addWidget(self._stack, 1)
 
         # Bottom execution log drawer
@@ -172,12 +180,17 @@ class MainWindow(QMainWindow):
         clear_log_btn.setObjectName("GhostButton")
         clear_log_btn.clicked.connect(lambda: self._log.clear())
 
+        self._toggle_log_btn = QPushButton("Hide Log")
+        self._toggle_log_btn.setObjectName("GhostButton")
+        self._toggle_log_btn.clicked.connect(self.toggle_execution_log)
+
         log_header.addWidget(log_title)
         log_header.addSpacing(8)
         log_header.addWidget(self._progress)
         log_header.addStretch(1)
         log_header.addWidget(self._cancel_btn)
         log_header.addWidget(clear_log_btn)
+        log_header.addWidget(self._toggle_log_btn)
         log_layout.addLayout(log_header)
 
         self._log = QPlainTextEdit()
@@ -198,13 +211,27 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+1"), self).activated.connect(lambda: self.select_stage(0))
         QShortcut(QKeySequence("Ctrl+2"), self).activated.connect(lambda: self.select_stage(1))
         QShortcut(QKeySequence("Ctrl+3"), self).activated.connect(lambda: self.select_stage(2))
+        QShortcut(QKeySequence("Ctrl+4"), self).activated.connect(lambda: self.select_stage(3))
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self).activated.connect(self.hide_banner)
+
+    def closeEvent(self, event) -> None:
+        self.cluster_view.shutdown()
+        super().closeEvent(event)
 
     # Navigation & Handoff
     def select_stage(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
         for i, btn in enumerate(self._nav_buttons):
             btn.setChecked(i == index)
+        # Collapse local execution log on Cluster tab so job outputs get full height.
+        self.set_execution_log_visible(index != 3)
+
+    def set_execution_log_visible(self, visible: bool) -> None:
+        self._log.setVisible(visible)
+        self._toggle_log_btn.setText("Hide Log" if visible else "Show Log")
+
+    def toggle_execution_log(self) -> None:
+        self.set_execution_log_visible(self._log.isHidden())
 
     def current_stage_index(self) -> int:
         return self._stack.currentIndex()

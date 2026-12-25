@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "lammps-workflows": {
+      "source": "chatmaterials/lammps-workflows",
+      "commit": "a7f3b82c445c67aae1ad10d9de98a8e53bd2fc9b",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "060af5b0e69fb19bc32423fa4f5ff1dca10840c756e6daa11d7d9f828c9ba3c2"
+    }
+  }
+}

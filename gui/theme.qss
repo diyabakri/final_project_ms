@@ -334,3 +334,123 @@ QScrollBar::handle:vertical:hover {
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0;
 }
+
+/* Cluster Sub-Tabs, Tables, Code Editor & Status Badges */
+QTabWidget#ClusterTabs::pane {
+    border: 1px solid #262A34;
+    border-radius: 8px;
+    background-color: #0F1115;
+    top: -1px;
+}
+
+QTabBar::tab {
+    background-color: #13161C;
+    color: #94A3B8;
+    border: 1px solid #262A34;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 8px 16px;
+    margin-right: 4px;
+    font-weight: 500;
+}
+
+QTabBar::tab:hover {
+    background-color: #1C2029;
+    color: #F1F5F9;
+}
+
+QTabBar::tab:selected {
+    background-color: #171A21;
+    color: #F1F5F9;
+    border-color: #3B82F6;
+    font-weight: 600;
+}
+
+QTableWidget {
+    background-color: #0B0D11;
+    color: #F1F5F9;
+    gridline-color: #222630;
+    border: 1px solid #262A34;
+    border-radius: 8px;
+    selection-background-color: #1E3A5F;
+    selection-color: #F8FAFC;
+    font-family: "JetBrains Mono", "Consolas", "SF Mono", monospace;
+    font-size: 12px;
+}
+
+QHeaderView::section {
+    background-color: #171A21;
+    color: #CBD5E1;
+    border: none;
+    border-right: 1px solid #262A34;
+    border-bottom: 1px solid #262A34;
+    padding: 6px 10px;
+    font-weight: 600;
+}
+
+QPlainTextEdit#CodeEditor {
+    background-color: #0B0D11;
+    color: #E2E8F0;
+    border: 1px solid #2E3440;
+    border-radius: 6px;
+    padding: 8px;
+    font-family: "JetBrains Mono", "Consolas", "SF Mono", monospace;
+    font-size: 12px;
+}
+
+QPlainTextEdit#CodeEditor:focus {
+    border: 1px solid #3B82F6;
+}
+
+QLabel#StatusBadgeOn {
+    background-color: #0F261D;
+    color: #6EE7B7;
+    border: 1px solid #059669;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#StatusBadgeOff {
+    background-color: #1C2029;
+    color: #94A3B8;
+    border: 1px solid #2E3440;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#ToggleButton {
+    text-align: left;
+    background-color: #13161C;
+    color: #CBD5E1;
+    border: 1px solid #262A34;
+    border-radius: 8px;
+    min-height: 36px;
+    padding: 0 14px;
+    font-weight: 600;
+}
+
+QPushButton#ToggleButton:hover {
+    background-color: #1C2029;
+    border-color: #3E4656;
+    color: #F1F5F9;
+}
+
+QPushButton#ToggleButton:checked {
+    border-color: #3B82F6;
+    color: #F8FAFC;
+}
+
+QSplitter::handle {
+    background-color: #262A34;
+    border-radius: 2px;
+    margin: 2px 0;
+}
+
+QSplitter::handle:hover {
+    background-color: #3B82F6;
+}
