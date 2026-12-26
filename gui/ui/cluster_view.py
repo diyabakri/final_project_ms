@@ -291,11 +291,11 @@ class ClusterView(QWidget):
 
         self.ntasks_spin = QSpinBox()
         self.ntasks_spin.setRange(1, 512)
-        self.ntasks_spin.setValue(8)
+        self.ntasks_spin.setValue(4)
 
         self.gpus_spin = QSpinBox()
         self.gpus_spin.setRange(0, 64)
-        self.gpus_spin.setValue(8)
+        self.gpus_spin.setValue(4)
 
         self.lammps_input_file = _PathRow(
             "Optional local LAMMPS input script to upload",
@@ -355,7 +355,7 @@ class ClusterView(QWidget):
         self.cpus_spin.setValue(1)
         self.memory_edit = QLineEdit()
         self.memory_edit.setPlaceholderText("Optional (e.g. 64G)")
-        self.gres_edit = QLineEdit("gpu:8")
+        self.gres_edit = QLineEdit("gpu:4")
 
         self.launcher_combo = QComboBox()
         self.launcher_combo.addItem("mpirun -np $SLURM_NTASKS", "mpirun")
@@ -368,7 +368,7 @@ class ClusterView(QWidget):
         )
         self.launcher_args_edit.setObjectName("PathInput")
 
-        self.extra_args_edit = QLineEdit("-sf gpu -pk gpu 8")
+        self.extra_args_edit = QLineEdit("-sf gpu -pk gpu 4")
         self.extra_args_edit.setObjectName("PathInput")
 
         self.stdout_edit = QLineEdit("relax.%j.out")

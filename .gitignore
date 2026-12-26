@@ -3,3 +3,6 @@
 .codegraph
 *.pyc
 output
+relaxed_g.dat
+.gitignore
+relaxed.dat

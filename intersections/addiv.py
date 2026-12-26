@@ -12,6 +12,7 @@ from . import frame_com as fc
 from . import global_ as glb
 from . import neighbors as nei
 from .amir_f import minimal_distances
+from .read_dump_lmps import prnt_dump_header
 
 naddi: int = 0
 naddv: int = 0
@@ -44,6 +45,36 @@ def _write_lammps_data_addiv(outfile_name: str, def_ids: np.ndarray, ndef_need: 
     ]
     with open(outfile_name, "w", encoding="utf-8", buffering=1 << 20) as f:
         f.write(header)
+        f.writelines(lines)
+
+
+def _write_ovito_marked_dump(outfile_name: str, def_ids: np.ndarray, ndef_need: int) -> None:
+    """Write an OVITO-ready LAMMPS dump marking inserted atoms with distinct types and is_inserted flag."""
+    natoms = fr.natoms
+    base_type = int(fr.atomtype.max()) if natoms > 0 else 1
+    vis_type = fr.atomtype.copy()
+    is_inserted = np.zeros(natoms, dtype=np.int32)
+
+    interstitial_ids = def_ids[:naddi]
+    relocated_ids = def_ids[naddi:ndef_need]
+    vis_type[interstitial_ids] = base_type + 1
+    is_inserted[interstitial_ids] = 1
+    vis_type[relocated_ids] = base_type + 2
+    is_inserted[relocated_ids] = 2
+
+    # Convert to Python lists once to avoid per-element NumPy scalar boxing during string formatting.
+    types_list = vis_type.tolist()
+    xs = fr.xp[:, 0].tolist()
+    ys = fr.xp[:, 1].tolist()
+    zs = fr.xp[:, 2].tolist()
+    flags = is_inserted.tolist()
+
+    lines = [
+        f"{t} {i} {x:.2f} {y:.2f} {z:.2f} {flg}\n"
+        for i, (t, x, y, z, flg) in enumerate(zip(types_list, xs, ys, zs, flags), start=1)
+    ]
+    with open(outfile_name, "w", encoding="utf-8", buffering=1 << 20) as f:
+        prnt_dump_header(f, "is_inserted")
         f.writelines(lines)
 
 
@@ -110,3 +141,5 @@ def do_addiv(rng: Optional[np.random.Generator] = None) -> None:
 
     _write_lammps_data_addiv("addiv.dat", def_id_arr, ndef_need)
     print("done writing addiv file addiv.dat")
+    _write_ovito_marked_dump("addiv_ovito.dump", def_id_arr, ndef_need)
+    print("done writing OVITO marked file addiv_ovito.dump")
