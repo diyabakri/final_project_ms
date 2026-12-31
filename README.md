@@ -72,7 +72,7 @@ flowchart LR
 
 ### 2. Clone the Repository
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/diyabakri/final_project_ms.git
 cd final_project_ms
 ```
 
